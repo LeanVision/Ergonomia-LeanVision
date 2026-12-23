@@ -3,7 +3,13 @@
 from esqueletos import perfil
 
 from ergonomia.esqueleto import calcular_angulos
-from ergonomia.informe import Cuadro, armar_informe, contar_saltos, informe_markdown
+from ergonomia.informe import (
+    SEPARACION_HOMBROS_PERFIL,
+    Cuadro,
+    armar_informe,
+    contar_saltos,
+    informe_markdown,
+)
 from ergonomia.pdf import guardar_pdf
 from ergonomia.reba import Condiciones
 
@@ -22,8 +28,8 @@ def _de_frente(**postura):
 
 
 def test_de_costado_los_hombros_se_superponen():
-    assert calcular_angulos(_con_hombros(15, tronco=30), "der").separacion_hombros < 0.35
-    assert calcular_angulos(_de_frente(tronco=30), "der").separacion_hombros > 0.35
+    assert calcular_angulos(_con_hombros(15, tronco=30), "der").separacion_hombros < SEPARACION_HOMBROS_PERFIL
+    assert calcular_angulos(_de_frente(tronco=30), "der").separacion_hombros > SEPARACION_HOMBROS_PERFIL
 
 
 def test_descarta_los_cuadros_de_frente_y_avisa():

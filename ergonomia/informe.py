@@ -21,7 +21,11 @@ from .repeticiones import Repeticiones, analizar_repeticiones
 # Hombros más separados que esto (en largos de tronco) = la persona no está
 # de costado a la cámara y sus ángulos de flexión no se miden bien. Medido en
 # videos reales: de costado da 0,0-0,3; de frente o de espaldas, 0,6-1,1.
-SEPARACION_HOMBROS_PERFIL = 0.35
+# Está en 0,25 y no en 0,35 porque el estudio de sensibilidad mostró que con
+# 0,35 entraban cuadros con más de 2° de error de tronco, suficiente para
+# mover de banda REBA. El costo es descartar más cuadros casi de costado, y
+# con ellos puede bajar el % de perfil del informe (ver ergonomia.sensibilidad).
+SEPARACION_HOMBROS_PERFIL = 0.25
 # Si el centro de la persona salta más que esto (fracción del ancho o alto de
 # la imagen) entre dos cuadros seguidos, cambió la persona seguida o la toma.
 SALTO_PERSONA = 0.15
