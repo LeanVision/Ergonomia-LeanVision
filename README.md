@@ -198,7 +198,7 @@ Con el tronco flexionado 60°:
 | 0° | 60,0° | 0,0° | 0,00 | sí |
 | 10° | 59,2° | 0,8° | 0,14 | sí |
 | 15° | 58,5° | 1,5° | 0,21 | sí |
-| 20° | 57,6° | **2,4°** | 0,28 | sí |
+| 20° | 57,6° | **2,4°** | 0,28 | no |
 | 25° | 56,3° | 3,7° | 0,36 | no |
 | 45° | 48,0° | 12,0° | 0,72 | no |
 
@@ -206,12 +206,12 @@ Dos cosas salen de ahí:
 
 1. **La toma tolera hasta unos 15° de desvío** de la perpendicular. Más allá,
    el error de tronco pasa los 2° y puede mover de banda REBA.
-2. **El control de perfil deja pasar una banda**: el error cruza los 2° a los
-   20° de azimut, pero el filtro (separación de hombros > 0,35) recién rechaza
-   a los 25-30°. Con 0,35 hay cuadros aceptados con error suficiente para
-   cambiar lo que se informa; con 0,25 esa banda se cierra, al costo de
-   descartar más cuadros. **La decisión está pendiente** y por eso el umbral
-   quedó como está.
+2. **El control de perfil no deja pasar esa banda**: el error cruza los 2° a
+   los 20° de azimut y el filtro (separación de hombros > 0,25) rechaza el
+   cuadro ahí mismo. Antes estaba en 0,35, que recién rechazaba a los 25-30°
+   y dejaba entrar cuadros con error suficiente para cambiar lo que se
+   informa. El costo de bajarlo es que se descartan más cuadros casi de
+   costado, y con ellos puede bajar el % de perfil del informe.
 
 El segundo barrido mide el otro límite, la distancia. De perfil y con 1,5 px de
 ruido de pose, el error promedio de tronco es de 5,3° con el tronco ocupando

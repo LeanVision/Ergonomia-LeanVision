@@ -65,23 +65,23 @@ def test_la_separacion_de_hombros_crece_con_el_azimut():
     assert separaciones == sorted(separaciones)
 
 
-def test_el_barrido_informa_la_banda_que_el_control_deja_pasar():
-    # El hallazgo del estudio: el error pasa los 2° antes de que el control de
-    # perfil empiece a rechazar, así que hay cuadros aceptados con error
+def test_el_control_de_perfil_rechaza_antes_de_que_el_error_importe():
+    # El estudio encontró lo contrario con el umbral viejo (0,35): el error
+    # pasaba los 2° antes de que el control empezara a rechazar. Con 0,25 el
+    # rechazo llega primero, así que no quedan cuadros aceptados con error
     # suficiente para mover de banda REBA.
     filas = sensibilidad.barrido_de_azimut(tronco=60.0)
     malo = sensibilidad._primer_azimut_malo(filas)
     rechazado = sensibilidad._primer_azimut_rechazado(filas)
     assert malo is not None and rechazado is not None
-    assert malo < rechazado
+    assert rechazado <= malo
 
 
-def test_el_umbral_mas_estricto_cerraria_la_banda():
-    # Documenta la propuesta: con 0,25 en vez de 0,35, todo cuadro aceptado
-    # queda por debajo de los 2° de error, en todo el rango de flexión.
+def test_todo_cuadro_aceptado_queda_bajo_el_error_tolerable():
+    # Con el umbral que usa el informe, en todo el rango de flexión.
     for tronco in (20.0, 45.0, 60.0, 80.0):
         for fila in sensibilidad.barrido_de_azimut(tronco=tronco):
-            if fila["separacion_hombros"] is not None and fila["separacion_hombros"] <= 0.25:
+            if fila["pasa_control_de_perfil"]:
                 assert fila["error_tronco"] <= sensibilidad.ERROR_TOLERABLE
 
 
