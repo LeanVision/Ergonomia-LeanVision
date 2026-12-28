@@ -347,6 +347,15 @@ python -m ergonomia.personas video.mp4 --camara-inclinacion 25 --camara-fov 100 
   móvil de 5 cuadros por persona borra los saltos de un cuadro.
 - **Qué suma al REBA que en 2D no se veía:** tronco inclinado de costado más
   de 15° o girado más de 30°, y brazo separado del cuerpo más de 30°.
+- **Caminar no es trabajo repetitivo:** los cuadros en que los pies de la
+  persona se trasladan más de 0,15 alturas por segundo se marcan como
+  caminando (columna `caminando` del CSV) y no cuentan para los movimientos
+  repetitivos. Sin eso, el balanceo de los brazos al caminar sumaba +1 de
+  actividad al REBA de 18 de las 19 personas de `vtest.avi`; con eso, a 3.
+  Levantando cajas (video SAFELIFT) el +1 se mantiene: son 9-13
+  levantamientos por minuto.
+- **Una persona, un número:** si YOLO da dos cajas para la misma persona (pasa
+  al agacharse), se unen antes de seguirla.
 - **Qué no se mide:** personas de menos de 60 px de alto (se siguen y se dibujan
   en gris), la muñeca en personas de menos de 200 px (queda neutra), hombro
   elevado y brazo apoyado.

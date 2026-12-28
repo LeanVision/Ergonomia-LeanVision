@@ -58,6 +58,15 @@ VENTANA_SUAVIZADO = 5
 # Seguimiento: dos cajas son la misma persona si se superponen al menos esto
 # (intersección sobre unión), o si el centro se movió menos de media altura.
 IOU_MINIMO = 0.25
+# Caminar: los pies se mueven más que esta fracción del alto de la persona por
+# segundo, medido en una ventana de VENTANA_CAMINAR_S. Caminando a paso normal
+# (1,3 m/s) son unas 0,75 alturas por segundo de costado, pero acercándose o
+# alejándose de la cámara baja a 0,15-0,3: en el video de vigilancia la mediana
+# de los peatones daba 0,15-0,55. Trabajando en el lugar, los pies casi no se
+# mueven: levantando cajas, el percentil 90 daba 0,12-0,16 aun midiendo con la
+# caja de la persona, que se corre al estirar los brazos; con los tobillos, menos.
+VELOCIDAD_CAMINAR = 0.15
+VENTANA_CAMINAR_S = 1.0
 # Detecciones repetidas: al agacharse, YOLO a veces da dos cajas para la misma
 # persona (una sin las piernas). Son la misma si sus puntos visibles en común
 # quedan, en la mediana, a menos de esta fracción del alto de la persona. En
@@ -179,6 +188,8 @@ class Observacion:
     centro: tuple[float, float] | None = None
     piso: tuple[float, float] | None = None
     vista_cenital: bool = False
+    pies: tuple[float, float] | None = None  # tobillos en píxeles (o el borde de abajo de la caja)
+    caminando: bool = False
 
 
 _CAMPOS_NUMERICOS = ("tronco", "cuello", "brazo", "antebrazo", "muneca", "rodilla", "altura_muneca",
@@ -249,6 +260,8 @@ def analizar_personas(ruta: str, detector, pose3d, camara=None, cuadros_por_segu
         numeros = rastreador.asignar([e.caja for e in esqueletos], k)
         for numero, e in zip(numeros, esqueletos):
             obs = Observacion(k, e.caja)
+            p = pies(e)
+            obs.pies = (float(p[0]), float(p[1])) if p is not None else ((e.caja[0] + e.caja[2]) / 2, e.caja[3])
             x1, y1, x2, y2 = e.caja
             obs.centro = ((x1 + x2) / 2 / ancho, (y1 + y2) / 2 / alto)
             if camara is not None:
@@ -273,7 +286,34 @@ def analizar_personas(ruta: str, detector, pose3d, camara=None, cuadros_por_segu
     for lista in personas.values():
         for obs, a in zip(lista, suavizar([o.angulos for o in lista])):
             obs.angulos = a
+        marcar_caminando(lista, fps)
     return personas, tiempos, fps, tamano
+
+
+def marcar_caminando(lista: list[Observacion], fps: float) -> None:
+    """Marca los cuadros en que la persona se traslada.
+
+    Al caminar los brazos se balancean: sin esta marca, cada paso contaba como
+    un movimiento repetitivo y el REBA de cualquiera que pasaba sumaba +1 por
+    actividad. La velocidad es la de los pies, relativa al alto de la persona
+    parada (el percentil 90 de su caja, para que agacharse no la achique).
+    """
+    if not lista or fps <= 0:
+        return
+    altos = [o.caja[3] - o.caja[1] for o in lista]
+    alto = max(float(np.percentile(altos, 90)), 1.0)
+    medio = max(1, int(round(VENTANA_CAMINAR_S * fps / 2)))
+    for i, obs in enumerate(lista):
+        vecinos = [o for o in lista[max(0, i - medio):i + medio + 1]
+                   if abs(o.indice - obs.indice) <= medio and o.pies is not None]
+        if len(vecinos) < 2:
+            continue
+        primero, ultimo = vecinos[0], vecinos[-1]
+        segundos = (ultimo.indice - primero.indice) / fps
+        if segundos <= 0:
+            continue
+        distancia = np.hypot(ultimo.pies[0] - primero.pies[0], ultimo.pies[1] - primero.pies[1])
+        obs.caminando = distancia / alto / segundos > VELOCIDAD_CAMINAR
 
 
 def cuadros_de(lista: list[Observacion], tiempos: list[float], alto_minimo_px: bool = True) -> list[Cuadro]:
@@ -288,7 +328,8 @@ def cuadros_de(lista: list[Observacion], tiempos: list[float], alto_minimo_px: b
         # Vista pero sin medir (chica, tapada o desde arriba): cuenta como
         # cuerpo no medible, no como "sin persona".
         medida = o.angulos is not None
-        salida.append(Cuadro(tiempos[k], o.angulos, o.centro, medida or o.vista_cenital, o.piso, o.vista_cenital))
+        salida.append(Cuadro(tiempos[k], o.angulos, o.centro, medida or o.vista_cenital, o.piso, o.vista_cenital,
+                             o.caminando))
     return salida
 
 
@@ -494,11 +535,11 @@ def guardar_csv(personas, tiempos, ruta: Path) -> None:
     columnas = [f.name for f in fields(Angulos)]
     with open(ruta, "w", newline="", encoding="utf-8") as archivo:
         w = csv.writer(archivo)
-        w.writerow(["persona", "tiempo_s", "x1", "y1", "x2", "y2", *columnas])
+        w.writerow(["persona", "tiempo_s", "x1", "y1", "x2", "y2", "caminando", *columnas])
         filas = sorted(((o.indice, n, o) for n, lista in personas.items() for o in lista), key=lambda t: (t[0], t[1]))
         for k, numero, o in filas:
             valores = asdict(o.angulos) if o.angulos else {}
-            w.writerow([numero, f"{tiempos[k]:.2f}", *[f"{v:.0f}" for v in o.caja], *[
+            w.writerow([numero, f"{tiempos[k]:.2f}", *[f"{v:.0f}" for v in o.caja], o.caminando, *[
                 "" if valores.get(c) is None else (f"{valores[c]:.1f}" if isinstance(valores[c], float) else valores[c])
                 for c in columnas]])
 

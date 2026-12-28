@@ -127,3 +127,41 @@ def test_quitar_repetidas_deja_a_dos_personas_pegadas():
     una = _esqueleto(0, 0, (60, 30, 140, 360))
     otra = _esqueleto(60, 0, (120, 30, 200, 360))
     assert len(quitar_repetidas([una, otra])) == 2
+
+
+def test_marcar_caminando_separa_caminar_de_trabajar_en_el_lugar():
+    from ergonomia.personas import Observacion, marcar_caminando
+
+    fps = 5.0
+    caminando = [Observacion(k, (100 + 20 * k, 100, 160 + 20 * k, 300)) for k in range(10)]
+    for o in caminando:
+        o.pies = ((o.caja[0] + o.caja[2]) / 2, o.caja[3])
+    marcar_caminando(caminando, fps)
+    assert all(o.caminando for o in caminando)
+
+    # Agacharse achica la caja, pero los tobillos quedan en el lugar.
+    agachado = [Observacion(k, (100, 100 + (80 if k % 4 >= 2 else 0), 160, 300)) for k in range(10)]
+    for o in agachado:
+        o.pies = (130.0 + (k := o.indice) % 2, 300.0)
+    marcar_caminando(agachado, fps)
+    assert not any(o.caminando for o in agachado)
+
+
+def test_caminar_no_cuenta_como_movimiento_repetitivo():
+    from ergonomia.esqueleto import Angulos
+    from ergonomia.informe import Cuadro, armar_informe
+
+    fps = 5.0
+    cuadros = []
+    for k in range(300):  # 60 s balanceando el brazo cada 2 s
+        brazo = 40.0 if (k // 5) % 2 else 0.0
+        a = Angulos(tronco=5.0, cuello=5.0, brazo=brazo, antebrazo=brazo + 20, muneca=None, rodilla=5.0,
+                    metodo="3d")
+        cuadros.append(Cuadro(k / fps, a, caminando=True))
+    from ergonomia.reba import Condiciones
+
+    SIN_CARGA = Condiciones()
+    inf = armar_informe(cuadros, fps, SIN_CARGA)
+    assert inf["reba"]["actividad_sumada"] == 0
+    quieto = [Cuadro(c.tiempo_s, c.angulos) for c in cuadros]
+    assert armar_informe(quieto, fps, SIN_CARGA)["reba"]["actividad_sumada"] == 1
