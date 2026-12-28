@@ -34,6 +34,15 @@ class Esqueleto:
     """Puntos de una persona: nombre -> (x, y, confianza) en píxeles."""
 
     puntos: dict[str, tuple[float, float, float]] = field(default_factory=dict)
+    # Si viene de `Camara.rectificar`: la separación de hombros medida antes de
+    # llevar los dos lados al plano medio (ahí se superponen siempre).
+    separacion_hombros: float | None = None
+    # Y el umbral del control de perfil para la inclinación con que se la ve,
+    # más esa inclinación (grados bajo la horizontal del rayo a la cadera).
+    separacion_maxima: float | None = None
+    depresion: float | None = None
+    # Caja de la persona en el cuadro (x1, y1, x2, y2), si el modelo la da.
+    caja: tuple[float, float, float, float] | None = None
 
     def punto(self, nombre: str) -> tuple[float, float] | None:
         p = self.puntos.get(nombre)
@@ -64,6 +73,10 @@ class Angulos:
     # espaldas quedan separados (más de 0,5). Sirve para avisar que los
     # ángulos de flexión no son confiables.
     separacion_hombros: float | None = None
+    # Umbral del control de perfil para este cuadro; None = el fijo del informe.
+    separacion_maxima: float | None = None
+    # Grados que la cámara mira hacia abajo a la persona (None = sin cámara declarada).
+    depresion: float | None = None
     sentado: bool | None = None
 
 
@@ -136,28 +149,56 @@ class Medicion:
     centro: tuple[float, float] | None = None  # cadera, en fracción del ancho y alto
     cuerpo_entero: bool = True
     lado: str | None = None
+    piso: tuple[float, float] | None = None  # metros sobre el piso, con cámara calibrada
+    vista_cenital: bool = False  # la cámara está casi encima: no se mide la flexión
 
 
-def medir_cuadro(e: Esqueleto | None, alto: int, ancho: int, lado: str | None) -> Medicion:
+def medir_cuadro(e: Esqueleto | None, alto: int, ancho: int, lado: str | None,
+                 camara=None) -> Medicion:
     """Aplica los controles de calidad a un cuadro y devuelve lo medible.
 
     `lado` se pasa fijo entre cuadros: elegirlo de nuevo en medio de una serie
     mezclaría los dos brazos. Con None se elige el que mira a la cámara.
+
+    Con `camara` (una `ergonomia.camara.Camara`), los ángulos se miden sobre el
+    esqueleto llevado al plano sagital: así se corrige la inclinación, la
+    perspectiva y la distorsión de una cámara de seguridad. Los controles de
+    tamaño y la posición siguen saliendo del cuadro original.
     """
     if e is None:
         return Medicion(lado=lado)
-    if not cuerpo_entero(e, alto):
+    if camara is not None:
+        from .camara import DEPRESION_MAXIMA  # aquí: camara importa este módulo
+        cadera = e.punto("cadera_izq") or e.punto("cadera_der")
+        if cadera is not None and camara.depresion(cadera[0], cadera[1], ancho, alto) > DEPRESION_MAXIMA:
+            # Cámara casi encima de la persona: la flexión no se ve. Va antes
+            # del control de cuerpo entero porque desde arriba la persona se
+            # ve corta, y así el informe lo cuenta por su causa.
+            return Medicion(lado=lado, piso=camara.posicion_en_piso(e, ancho, alto), vista_cenital=True)
+    medible = e
+    piso = None
+    if camara is not None:
+        piso = camara.posicion_en_piso(e, ancho, alto)
+        medible = camara.rectificar(e, ancho, alto)
+        if medible is None:
+            return Medicion(cuerpo_entero=False, lado=lado, piso=piso)
+    # Con una cámara alta el tronco se ve acortado (a 45° hacia abajo, casi a
+    # la mitad) y el control de tamaño descartaba a todos: se lo aplica al
+    # esqueleto ya llevado al plano sagital, que tiene el largo real a esa
+    # distancia.
+    if not cuerpo_entero(medible, alto):
         # Primer plano, persona cortada o detección falsa sobre un objeto: los
         # ángulos saldrían inventados.
-        return Medicion(cuerpo_entero=False, lado=lado)
+        return Medicion(cuerpo_entero=False, lado=lado, piso=piso)
 
-    lado = lado or elegir_lado(e)
-    angulos = calcular_angulos(e, lado)
+    lado = lado or elegir_lado(medible)
+    angulos = calcular_angulos(medible, lado)
     if not postura_posible(angulos):
         return Medicion(cuerpo_entero=False, lado=lado)
     cadera = e.punto("cadera_izq") or e.punto("cadera_der")
     centro = (cadera[0] / ancho, cadera[1] / alto) if cadera else None
-    return Medicion(e, angulos, centro, True, lado)
+    # Se devuelve el esqueleto del cuadro, no el rectificado: es el que se dibuja.
+    return Medicion(e, angulos, centro, True, lado, piso)
 
 
 def calcular_angulos(e: Esqueleto, lado: str) -> Angulos:
@@ -172,6 +213,8 @@ def calcular_angulos(e: Esqueleto, lado: str) -> Angulos:
     largo = math.hypot(hombro[0] - cadera[0], hombro[1] - cadera[1])
     separacion = (abs(hombro_izq[0] - hombro_der[0]) / largo
                   if hombro_izq is not None and hombro_der is not None and largo > 0 else None)
+    if e.separacion_hombros is not None:
+        separacion = e.separacion_hombros
 
     # Si mira a la izquierda, se espeja en x: así "adelante" siempre es +x y
     # una flexión es siempre un giro en el mismo sentido.
@@ -188,7 +231,8 @@ def calcular_angulos(e: Esqueleto, lado: str) -> Angulos:
     arriba = (0.0, -1.0)
     tronco_vec = _resta(hombro, cadera)
     largo_tronco = math.hypot(*tronco_vec)
-    a = Angulos(separacion_hombros=separacion)
+    a = Angulos(separacion_hombros=separacion, separacion_maxima=e.separacion_maxima,
+                depresion=e.depresion)
     # Con y hacia abajo y "adelante" = +x, un giro desde arriba hacia
     # adelante da ángulo positivo: es la flexión.
     a.tronco = _angulo_firmado(arriba, tronco_vec)

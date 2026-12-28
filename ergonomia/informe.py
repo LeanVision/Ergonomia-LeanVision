@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 
+from .camara import DEPRESION_APTA_FLEXION
 from .esqueleto import Angulos
 from .levantamiento import detectar_alcances
 from .reba import NIVELES, Condiciones, calcular_reba
@@ -54,10 +55,15 @@ class Cuadro:
     angulos: Angulos | None  # None = no se detectó a la persona
     centro: tuple[float, float] | None = None  # cadera, en fracción del ancho y alto de la imagen
     cuerpo_entero: bool = True  # False = persona cortada, muy lejos o detección dudosa
+    piso: tuple[float, float] | None = None  # metros sobre el piso (cámara calibrada con altura)
+    vista_cenital: bool = False  # persona vista casi desde arriba: la flexión no se mide
 
 
 def de_perfil(a: Angulos) -> bool:
-    return a.separacion_hombros is None or a.separacion_hombros <= SEPARACION_HOMBROS_PERFIL
+    # Con una cámara de seguridad declarada, el umbral depende de cuánto mira
+    # hacia abajo (ver ergonomia.camara.SEPARACION_POR_DEPRESION).
+    umbral = a.separacion_maxima if a.separacion_maxima is not None else SEPARACION_HOMBROS_PERFIL
+    return a.separacion_hombros is None or a.separacion_hombros <= umbral
 
 
 def contar_saltos(cuadros: list[Cuadro]) -> int:
@@ -90,6 +96,10 @@ def contar_saltos_de_angulo(cuadros: list[Cuadro]) -> int:
                 saltos += 1
         anterior = (cuadro.tiempo_s, cuadro.angulos.tronco)
     return saltos
+
+
+def _mediana(valores: list[float]) -> float | None:
+    return round(float(np.median(valores)), 1) if valores else None
 
 
 def _porcentaje(condicion: list[bool]) -> float:
@@ -126,7 +136,7 @@ def armar_informe(cuadros: list[Cuadro], fps: float, condiciones: Condiciones,
     # flexión de tronco, cuello y brazo sale mal medida (en un video de
     # espaldas, un trabajador agachado daba tronco -15°).
     cuadros_totales = cuadros
-    cuadros = [c if c.angulos is None or de_perfil(c.angulos) else Cuadro(c.tiempo_s, None, c.centro, c.cuerpo_entero)
+    cuadros = [c if c.angulos is None or de_perfil(c.angulos) else Cuadro(c.tiempo_s, None, c.centro, c.cuerpo_entero, c.piso)
                for c in cuadros]
     medidos = [c.angulos for c in cuadros if c.angulos is not None and c.angulos.tronco is not None]
     duracion = len(cuadros) / fps if fps > 0 else 0.0
@@ -159,6 +169,11 @@ def armar_informe(cuadros: list[Cuadro], fps: float, condiciones: Condiciones,
             "cambios_de_persona_o_toma": contar_saltos(cuadros_totales),
             "saltos_de_angulo_imposibles": contar_saltos_de_angulo(cuadros),
             "segundos_medidos": round(len(medidos) / fps, 1) if fps > 0 else 0.0,
+            "cuadros_vista_cenital": sum(1 for c in cuadros_totales if c.vista_cenital),
+            # Grados que la cámara mira hacia abajo a la persona, mediana de los
+            # cuadros con persona. None si no se declaró la cámara.
+            "depresion_camara": _mediana([c.angulos.depresion for c in con_persona
+                                          if c.angulos.depresion is not None]),
         },
         "condiciones": asdict(condiciones),
         "reba": {
@@ -241,6 +256,15 @@ def informe_markdown(inf: dict) -> str:
         avisos.append(f"sólo se midieron {calidad['segundos_medidos']:.1f} s de postura, "
                       f"menos de los {SEGUNDOS_MEDIDOS_MINIMOS:.0f} s mínimos: lo que sigue "
                       "no describe la tarea")
+    depresion = calidad.get("depresion_camara")
+    if depresion is not None and depresion > DEPRESION_APTA_FLEXION:
+        avisos.append(f"la cámara mira a la persona {depresion:.0f}° hacia abajo: así la flexión de "
+                      f"tronco sólo se mide bien con la persona perfectamente de costado, y casi "
+                      f"ningún cuadro lo está. Sirve para la 2.D y para contar ciclos; para la 2.F "
+                      f"conviene una cámara a menos de {DEPRESION_APTA_FLEXION:.0f}°")
+    if calidad.get("cuadros_vista_cenital"):
+        avisos.append(f"en {calidad['cuadros_vista_cenital']} cuadros la cámara ve a la persona casi "
+                      "desde arriba y la flexión no se puede medir")
     if calidad["saltos_de_angulo_imposibles"]:
         avisos.append(f"el tronco dio {calidad['saltos_de_angulo_imposibles']} saltos imposibles "
                       "entre cuadros seguidos")
@@ -258,6 +282,8 @@ def informe_markdown(inf: dict) -> str:
         f"- **Cuadros sin persona detectada:** {calidad['cuadros_sin_persona']}",
         f"- **Cuadros descartados por cuerpo cortado, persona muy lejos o postura imposible:** {calidad['cuadros_cuerpo_cortado']}",
         f"- **Cambios bruscos de persona o de toma:** {calidad['cambios_de_persona_o_toma']}",
+        *([f"- **La cámara mira a la persona hacia abajo:** {depresion:.0f}° (corregido; el control "
+           "de perfil se ajusta a esa inclinación)"] if depresion is not None else []),
         f"- **Saltos de tronco imposibles entre cuadros seguidos:** "
         f"{calidad['saltos_de_angulo_imposibles']} (un cuerpo no gira a más de "
         f"{GRADOS_POR_SEGUNDO_IMPOSIBLES:.0f}°/s: son errores de detección)",

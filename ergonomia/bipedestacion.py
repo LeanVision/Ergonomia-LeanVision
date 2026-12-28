@@ -18,6 +18,8 @@ Todo acá es cálculo puro sobre esos resúmenes.
 
 from __future__ import annotations
 
+import math
+
 from dataclasses import dataclass
 
 from .informe import Cuadro
@@ -104,7 +106,10 @@ def resumir_minuto(inicio: float, cuadros: list[Cuadro], fps: float,
     Sin ese dato no hay metros y la deambulación queda sin medir, que es lo
     correcto: mejor sin dato que con un número inventado.
     """
-    minuto = Minuto(inicio=inicio, con_escala=ancho_escena_m > 0)
+    # Con la cámara calibrada (altura incluida) cada cuadro trae dónde pisa la
+    # persona en metros: ahí sí entra el movimiento en profundidad.
+    con_piso = any(c.piso is not None for c in cuadros)
+    minuto = Minuto(inicio=inicio, con_escala=ancho_escena_m > 0 or con_piso)
     dt = 1.0 / fps if fps > 0 else 0.0
     anterior = None
     for cuadro in cuadros:
@@ -117,8 +122,12 @@ def resumir_minuto(inicio: float, cuadros: list[Cuadro], fps: float,
             minuto.segundos_sentado += dt
         else:
             minuto.segundos_de_pie += dt
-        minuto.metros += _metros(anterior, cuadro.centro, ancho_escena_m)
-        anterior = cuadro.centro
+        if con_piso:
+            minuto.metros += _metros_en_piso(anterior, cuadro.piso)
+            anterior = cuadro.piso
+        else:
+            minuto.metros += _metros(anterior, cuadro.centro, ancho_escena_m)
+            anterior = cuadro.centro
     return minuto
 
 
@@ -134,6 +143,19 @@ def _metros(anterior, actual, ancho_escena_m: float) -> float:
     if anterior is None or actual is None or ancho_escena_m <= 0:
         return 0.0
     metros = abs(actual[0] - anterior[0]) * ancho_escena_m
+    return metros if metros >= DEADBAND_M else 0.0
+
+
+def _metros_en_piso(anterior, actual) -> float:
+    """Metros entre dos posiciones sobre el piso, con el mismo deadband.
+
+    A diferencia de `_metros`, cuenta también el movimiento hacia la cámara y
+    desde ella: con una cámara alta, el piso se ve, y el recorrido deja de ser
+    un piso del real. Sigue sin ver lo que tapa un mueble.
+    """
+    if anterior is None or actual is None:
+        return 0.0
+    metros = math.dist(anterior, actual)
     return metros if metros >= DEADBAND_M else 0.0
 
 

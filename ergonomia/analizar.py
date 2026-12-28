@@ -32,6 +32,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from . import camara as camara_fija
+from . import seleccion
 from .esqueleto import Angulos, Esqueleto, medir_cuadro
 from .informe import Cuadro, armar_informe, informe_markdown
 from .levantamiento import ALCANCE_BAJO, clasificar_tecnica
@@ -124,8 +126,13 @@ def _abrir_video(ruta: str) -> tuple[cv2.VideoCapture, Path | None]:
 
 def analizar_video(ruta: str, modelo, lado: str = "auto", cuadros_por_segundo: float = 10.0,
                    condiciones: Condiciones | None = None, video_esqueleto: str | None = None,
-                   video_superpuesto: str | None = None) -> tuple[list[Cuadro], float, str | None]:
-    """Devuelve los cuadros analizados, los cuadros por segundo efectivos y el lado usado."""
+                   video_superpuesto: str | None = None,
+                   camara=None) -> tuple[list[Cuadro], float, str | None]:
+    """Devuelve los cuadros analizados, los cuadros por segundo efectivos y el lado usado.
+
+    `camara` (una `ergonomia.camara.Camara`) corrige la inclinación, la
+    perspectiva y la distorsión de una cámara fija; ver `ergonomia.camara`.
+    """
     condiciones = condiciones or Condiciones()
     captura, convertido = _abrir_video(ruta)
     fps_video = captura.get(cv2.CAP_PROP_FPS) or 30.0
@@ -145,11 +152,14 @@ def analizar_video(ruta: str, modelo, lado: str = "auto", cuadros_por_segundo: f
             continue
         tiempo_ms = int(indice * 1000 / fps_video)
         alto, ancho = imagen.shape[:2]
+        if camara is not None and camara.verticales:
+            camara = camara.calibrada(ancho, alto)
         # El lado se fija con el primer cuadro con persona: cambiarlo en medio
         # del video mezclaría los dos brazos en la misma serie.
-        medida = medir_cuadro(modelo.estimar(imagen, tiempo_ms), alto, ancho, lado_usado)
+        medida = medir_cuadro(modelo.estimar(imagen, tiempo_ms), alto, ancho, lado_usado, camara)
         esqueleto, angulos, lado_usado = medida.esqueleto, medida.angulos, medida.lado
-        cuadros.append(Cuadro(tiempo_ms / 1000.0, angulos, medida.centro, medida.cuerpo_entero))
+        cuadros.append(Cuadro(tiempo_ms / 1000.0, angulos, medida.centro, medida.cuerpo_entero,
+                              medida.piso, medida.vista_cenital))
 
         for salida in salidas:
             if salida not in escritores:
@@ -199,6 +209,8 @@ def main(argv: list[str] | None = None) -> None:
                    help="guardar un video con sólo el esqueleto sobre fondo negro")
     p.add_argument("--video-superpuesto", action="store_true",
                    help="guardar el video original con el esqueleto y el REBA encima (muestra a la persona)")
+    camara_fija.agregar_opciones(p)
+    seleccion.agregar_opciones(p)
     args = p.parse_args(argv)
 
     video = Path(args.video)
@@ -206,17 +218,26 @@ def main(argv: list[str] | None = None) -> None:
     salida.mkdir(parents=True, exist_ok=True)
 
     condiciones = Condiciones(args.carga_kg, args.golpes, args.agarre, args.un_pie)
-    modelo = crear_modelo(args.modelo, args.ruta_modelo)
+    camara = camara_fija.desde_argumentos(args)
+    modelo = seleccion.crear(crear_modelo, args.modelo, args.ruta_modelo, args)
+    seguidor = seleccion.Seguidor(modelo, args.zona, args.refinar_chicos)
     try:
         cuadros, fps, lado = analizar_video(
-            str(video), modelo, args.lado, args.cuadros_por_segundo, condiciones,
+            str(video), seguidor, args.lado, args.cuadros_por_segundo, condiciones,
             str(salida / "esqueleto.mp4") if args.video_esqueleto else None,
             str(salida / "superpuesto.mp4") if args.video_superpuesto else None,
+            camara,
         )
     finally:
-        modelo.cerrar()
+        seguidor.cerrar()
     datos = {"Video": video.name, "Puesto": args.puesto or "(sin nombre)",
-             "Modelo de pose": args.modelo, "Lado analizado": lado or "sin persona detectada"}
+             "Modelo de pose": args.modelo, "Lado analizado": lado or "sin persona detectada",
+             "Cámara": camara_fija.describir(camara)}
+    if args.zona is not None:
+        z = args.zona
+        datos["Zona del puesto"] = f"x {z.x1:.2f}-{z.x2:.2f}, y {z.y1:.2f}-{z.y2:.2f} (fracción de la imagen)"
+    if seguidor.refinados:
+        datos["Cuadros remedidos sobre recorte agrandado"] = seguidor.refinados
     informe = armar_informe(cuadros, fps, condiciones, datos)
 
     (salida / "informe.json").write_text(json.dumps(informe, ensure_ascii=False, indent=2), encoding="utf-8")

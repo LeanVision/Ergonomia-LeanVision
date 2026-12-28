@@ -28,6 +28,7 @@ import csv
 import math
 import random
 
+from .camara import Camara
 from .esqueleto import Esqueleto, calcular_angulos
 from .informe import SEPARACION_HOMBROS_PERFIL, de_perfil
 
@@ -164,6 +165,121 @@ def barrido_de_tamano(tronco: float = 60.0, ruido_px: float = 1.5,
     return filas
 
 
+# Escena de una cámara de seguridad: 1920x1080, lente de 2,8 mm (~100° de
+# campo visual) y la persona a 4 m en horizontal. La altura de la cámara se
+# ajusta para que, con cada inclinación, el eje óptico pase por la cadera.
+ANCHO_CCTV, ALTO_CCTV, FOV_CCTV = 1920, 1080, 100.0
+DISTANCIA_CCTV = 4.0
+ALTURA_CADERA = 0.95
+
+
+def proyectar_cctv(puntos: dict, camara: Camara, distancia: float = DISTANCIA_CCTV,
+                   lateral: float = 0.0, azimut: float = 0.0, ruido_px: float = 0.0,
+                   semilla: int = 0) -> Esqueleto:
+    """Proyecta el esqueleto 3D con una cámara en perspectiva, alta e inclinada.
+
+    La persona está a `distancia` m en horizontal y `lateral` m corrida hacia la
+    derecha, de perfil respecto de la línea de visión (que es lo que el control
+    de perfil puede verificar); `azimut` la gira sobre el eje vertical, como en
+    `proyectar`. La cámara está en el origen.
+    """
+    alto_camara = ALTURA_CADERA + distancia * math.tan(math.radians(camara.inclinacion))
+    a = math.radians(azimut) - math.atan2(lateral, distancia)
+    azar = random.Random(semilla)
+    salida: dict[str, tuple[float, float, float]] = {}
+    for nombre, (x, y, z) in puntos.items():
+        # Persona: X lado a lado, Y adelante. En el mundo, adelante = +X de la
+        # cámara y lado a lado = profundidad; el azimut gira la persona.
+        adelante, costado = y, x
+        mundo = (lateral + adelante * math.cos(a) - costado * math.sin(a),
+                 distancia + adelante * math.sin(a) + costado * math.cos(a),
+                 z + ALTURA_CADERA - alto_camara)
+        pixel = camara.proyectar(mundo, ANCHO_CCTV, ALTO_CCTV)
+        u, v = pixel
+        if ruido_px:
+            u += azar.gauss(0.0, ruido_px)
+            v += azar.gauss(0.0, ruido_px)
+        salida[nombre] = (u, v, 0.9)
+    return Esqueleto(salida)
+
+
+def barrido_de_inclinacion(tronco: float = 20.0, ruido_px: float = 1.5,
+                           repeticiones: int = 30, error_calibracion: float = 5.0,
+                           k1: float = 0.0) -> list[dict]:
+    """Error de tronco según cuánto mira hacia abajo la cámara, sin y con corrección.
+
+    Es la pregunta de una cámara de seguridad: está alta, mira hacia abajo, y la
+    persona puede aparecer en el borde del cuadro. Para cada inclinación mide
+    el tronco (1) sobre la imagen tal cual, (2) corregido con la inclinación
+    exacta y (3) corregido con una inclinación declarada con
+    `error_calibracion` grados de más, que es lo que pasa si se la estima a ojo.
+    Con la persona al centro y corrida 2 m al costado (perspectiva).
+    """
+    filas = []
+    for inclinacion in (0, 10, 20, 30, 40, 50, 60):
+        real = Camara(inclinacion=inclinacion, fov=FOV_CCTV, k1=k1)
+        declarada = Camara(inclinacion=inclinacion + error_calibracion, fov=FOV_CCTV, k1=k1)
+        for lateral in (0.0, 2.0):
+            errores = {"sin": [], "con": [], "mal": []}
+            for semilla in range(repeticiones):
+                e = proyectar_cctv(esqueleto_3d(tronco=tronco), real, lateral=lateral,
+                                   ruido_px=ruido_px, semilla=semilla)
+                for clave, camara in (("sin", None), ("con", real), ("mal", declarada)):
+                    medible = e if camara is None else camara.rectificar(e, ANCHO_CCTV, ALTO_CCTV)
+                    if medible is None:
+                        continue
+                    error = _error(calcular_angulos(medible, "der").tronco, tronco)
+                    if error is not None:
+                        errores[clave].append(error)
+
+            def media(valores):
+                return round(sum(valores) / len(valores), 1) if valores else None
+
+            filas.append({
+                "inclinacion": inclinacion, "lateral_m": lateral, "tronco_real": tronco,
+                "error_sin_corregir": media(errores["sin"]),
+                "error_corregido": media(errores["con"]),
+                f"error_corregido_{error_calibracion:g}_grados_de_mas": media(errores["mal"]),
+            })
+    return filas
+
+
+def barrido_de_giro(tronco: float = 60.0, ruido_px: float = 0.0,
+                    repeticiones: int = 1, lateral: float = 0.0) -> list[dict]:
+    """Hasta qué giro respecto del perfil se puede medir, según la inclinación.
+
+    Es la tabla detrás de `camara.SEPARACION_POR_DEPRESION`: con la cámara
+    mirando hacia abajo, un giro chico de la persona ya mueve mucho el tronco
+    medido, y la corrección no lo arregla porque no sabe hacia qué lado giró.
+    Para cada inclinación devuelve el primer giro (de a 0,5°) en que el error
+    corregido pasa `ERROR_TOLERABLE`, y la separación de hombros en ese giro.
+    """
+    filas = []
+    for inclinacion in (0, 10, 20, 30, 40, 50):
+        camara = Camara(inclinacion=inclinacion, fov=FOV_CCTV)
+        limite = separacion = None
+        for medio_grado in range(0, 91):
+            giro = medio_grado / 2.0
+            errores, separaciones = [], []
+            for semilla in range(repeticiones):
+                e = proyectar_cctv(esqueleto_3d(tronco=tronco), camara, lateral=lateral,
+                                   azimut=giro, ruido_px=ruido_px, semilla=semilla)
+                r = camara.rectificar(e, ANCHO_CCTV, ALTO_CCTV)
+                if r is None:
+                    continue
+                error = _error(calcular_angulos(r, "der").tronco, tronco)
+                if error is not None:
+                    errores.append(error)
+                    separaciones.append(r.separacion_hombros or 0.0)
+            if errores and sum(errores) / len(errores) > ERROR_TOLERABLE:
+                limite = giro
+                separacion = round(sum(separaciones) / len(separaciones), 2)
+                break
+        filas.append({"inclinacion": inclinacion, "giro_limite": limite,
+                      "separacion_en_el_limite": separacion})
+    return filas
+
+
 def _primer_azimut_malo(filas: list[dict]) -> int | None:
     for fila in filas:
         if fila["error_tronco"] is not None and fila["error_tronco"] > ERROR_TOLERABLE:
@@ -210,6 +326,23 @@ def main(argv: list[str] | None = None) -> None:
     for fila in barrido_de_tamano(args.tronco, args.ruido_px):
         print(f"{fila['tronco_px']:>10} {fila['porcentaje_de_1080']:>10} "
               f"{fila['error_promedio']:>10} {fila['error_max']:>9}")
+
+    print(f"\nCámara de seguridad ({FOV_CCTV:.0f}° de campo visual, persona a "
+          f"{DISTANCIA_CCTV:g} m), tronco real {args.tronco:.0f}°, error promedio:")
+    print(f"\n{'inclinacion':>11} {'corrida':>8} {'sin corregir':>13} {'corregido':>10} "
+          f"{'calib +5°':>10}")
+    for fila in barrido_de_inclinacion(args.tronco, args.ruido_px):
+        valores = list(fila.values())
+        print(f"{fila['inclinacion']:>10}° {fila['lateral_m']:>6.0f} m "
+              f"{str(fila['error_sin_corregir']):>13} {str(fila['error_corregido']):>10} "
+              f"{str(valores[-1]):>10}")
+
+    print(f"\nGiro respecto del perfil a partir del cual el tronco corregido se "
+          f"equivoca más de {ERROR_TOLERABLE:.0f}°:")
+    print(f"\n{'inclinacion':>11} {'giro':>6} {'separacion':>11}")
+    for fila in barrido_de_giro(args.tronco):
+        print(f"{fila['inclinacion']:>10}° {str(fila['giro_limite']):>6} "
+              f"{str(fila['separacion_en_el_limite']):>11}")
 
     if args.csv:
         with open(args.csv, "w", newline="", encoding="utf-8") as archivo:
