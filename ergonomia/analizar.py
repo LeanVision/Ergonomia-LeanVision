@@ -219,8 +219,7 @@ def main(argv: list[str] | None = None) -> None:
 
     condiciones = Condiciones(args.carga_kg, args.golpes, args.agarre, args.un_pie)
     camara = camara_fija.desde_argumentos(args)
-    varias = args.zona is not None or args.refinar_chicos > 0
-    modelo = crear_modelo(args.modelo, args.ruta_modelo, personas=4 if varias else 1)
+    modelo = seleccion.crear(crear_modelo, args.modelo, args.ruta_modelo, args)
     seguidor = seleccion.Seguidor(modelo, args.zona, args.refinar_chicos)
     try:
         cuadros, fps, lado = analizar_video(

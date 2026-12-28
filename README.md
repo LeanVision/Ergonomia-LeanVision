@@ -252,6 +252,20 @@ python -m ergonomia.jornada --fuente rtsp://camara/stream --puesto "Embalaje lin
     --refinar-chicos 300
 ```
 
+Sin rectas a mano, la cámara también se calibra sola con la gente que camina
+por el lugar: cada persona parada es una vertical (Lv, Zhao y Nevatia, 2006).
+Hace falta que pasen al menos 10 personas de cuerpo entero por distintas
+partes del cuadro; las agachadas se descartan solas mientras sean minoría.
+
+```bash
+python -m ergonomia.camara --fov 100 --video pasillo.mp4
+```
+
+**Con una cámara de seguridad conviene `--entrada-pose 1280`.** YOLO achica el
+cuadro a 640 px antes de buscar personas, y con eso no ve a las chicas: en el
+video de vigilancia de muestra de OpenCV (768×576, personas de unos 80 px)
+detectó 16 de unas 120 personas con 640, y 113 con 1280. Es más lento.
+
 `--zona x1,y1,x2,y2` (fracción de la imagen) cuenta sólo a quien tiene los pies
 dentro del puesto, y entre cuadros sigue a la misma persona aunque pase al lado
 alguien más grande. `--refinar-chicos PX` vuelve a medir con YOLO, sobre un
@@ -298,6 +312,15 @@ mal. Consecuencia práctica:
   cuadros se cuentan aparte y el informe lo dice.
 
 Para reproducir las tablas: `python -m ergonomia.sensibilidad`.
+
+**Prueba con video real.** En el video de vigilancia de muestra de OpenCV
+(`samples/data/vtest.avi`: cámara alta, gente caminando, 795 cuadros) la
+calibración automática dio 9° hacia abajo y 2° de giro (suponiendo 60° de
+campo visual), y salió igual con dos tamaños de entrada distintos. Sobre la
+gente caminando, que va casi derecha, el tronco medido dio en promedio 5,3°
+(mediana -2,9°) sin corregir y 2,7° (mediana -0,3°) corregido y con
+`--refinar-chicos`. No es una validación de posturas forzadas: en ese video
+nadie se agacha, y falta probarlo en un puesto real.
 
 ## Limitaciones
 

@@ -323,11 +323,11 @@ def main(argv: list[str] | None = None) -> None:
     ruta = ruta_del_dia(Path(args.salida), args.puesto, fecha)
 
     if not args.informe:
-        varias = args.zona is not None or args.refinar_chicos > 0
-        modelo = seleccion.Seguidor(crear_modelo(args.modelo, args.ruta_modelo, 4 if varias else 1),
+        modelo = seleccion.Seguidor(seleccion.crear(crear_modelo, args.modelo, args.ruta_modelo, args),
                                     args.zona, args.refinar_chicos)
-        control = (seleccion.Seguidor(crear_modelo(args.modelo_control, args.ruta_control, 4 if varias else 1),
-                                      args.zona) if args.modelo_control else None)
+        control = (seleccion.Seguidor(seleccion.crear(crear_modelo, args.modelo_control,
+                                                      args.ruta_control, args), args.zona)
+                   if args.modelo_control else None)
         camara = camara_fija.desde_argumentos(args)
         lado = None if args.lado == "auto" else args.lado
         print(f"Midiendo {args.puesto} en {ruta}. Ctrl-C para cortar.")

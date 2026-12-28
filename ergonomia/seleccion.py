@@ -167,6 +167,23 @@ def agregar_opciones(p: argparse.ArgumentParser) -> None:
     g.add_argument("--zona", type=zona_desde_texto, default=None,
                    help="zona del puesto 'x1,y1,x2,y2' en fracción de la imagen: sólo cuenta "
                         "quien tiene los pies adentro")
+    g.add_argument("--entrada-pose", type=int, default=640, metavar="PX",
+                   help="lado al que YOLO achica el cuadro; con cámaras de seguridad, 1280 (más "
+                        "lento, pero con 640 no ve a las personas chicas)")
     g.add_argument("--refinar-chicos", type=int, default=0, metavar="PX",
                    help="si la persona mide menos de PX de alto, volver a medirla sobre un "
                         "recorte agrandado (sólo YOLO; p. ej. 300)")
+
+
+def crear(crear_modelo, nombre: str, ruta: str | None, args):
+    """El modelo de pose con las opciones de esta sección.
+
+    Sólo pasa las opciones que cambian algo, para que un `crear_modelo`
+    reemplazado en las pruebas con menos argumentos siga andando.
+    """
+    extra = {}
+    if args.zona is not None or args.refinar_chicos > 0:
+        extra["personas"] = 4
+    if args.entrada_pose != 640:
+        extra["entrada"] = args.entrada_pose
+    return crear_modelo(nombre, ruta, **extra)

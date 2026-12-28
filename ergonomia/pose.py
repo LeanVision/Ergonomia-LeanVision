@@ -42,10 +42,15 @@ class PoseYolo:
     LADO_RECORTE = 640
     MARGEN_RECORTE = 0.25  # fracción de la caja que se agrega alrededor
 
-    def __init__(self, pesos: str = "yolo11n-pose.pt"):
+    def __init__(self, pesos: str = "yolo11n-pose.pt", entrada: int = 640):
         from ultralytics import YOLO
 
         self.modelo = YOLO(pesos)
+        # Lado al que se achica el cuadro antes de entrar al modelo. En una
+        # cámara de seguridad las personas son chicas y con 640 el modelo no
+        # las ve: en el video de vigilancia de OpenCV (768x576, personas de
+        # unos 100 px) detectó 16 de unas 120; con 1280, 113.
+        self.entrada = entrada
 
     def cerrar(self) -> None:
         pass
@@ -68,7 +73,7 @@ class PoseYolo:
         return salida
 
     def estimar_todos(self, cuadro_bgr: np.ndarray, tiempo_ms: int) -> list[Esqueleto]:
-        return self._esqueletos(self.modelo(cuadro_bgr, verbose=False)[0])
+        return self._esqueletos(self.modelo(cuadro_bgr, imgsz=self.entrada, verbose=False)[0])
 
     def estimar(self, cuadro_bgr: np.ndarray, tiempo_ms: int) -> Esqueleto | None:
         todos = self.estimar_todos(cuadro_bgr, tiempo_ms)
@@ -186,10 +191,13 @@ class PoseGrabada:
                           for nombre, p in zip(_COCO, puntos) if nombre})
 
 
-def crear_modelo(nombre: str, ruta_modelo: str | None, personas: int = 1):
-    """`personas` > 1 hace que MediaPipe busque a varias (YOLO siempre las ve a todas)."""
+def crear_modelo(nombre: str, ruta_modelo: str | None, personas: int = 1, entrada: int = 640):
+    """`personas` > 1 hace que MediaPipe busque a varias (YOLO siempre las ve a todas).
+
+    `entrada` es el lado al que YOLO achica el cuadro (ver PoseYolo).
+    """
     if nombre == "yolo":
-        return PoseYolo(ruta_modelo or "yolo11n-pose.pt")
+        return PoseYolo(ruta_modelo or "yolo11n-pose.pt", entrada)
     if nombre == "mediapipe":
         if not ruta_modelo:
             raise SystemExit("MediaPipe necesita --ruta-modelo con el archivo pose_landmarker_*.task (ver README).")

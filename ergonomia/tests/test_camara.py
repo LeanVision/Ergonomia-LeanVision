@@ -121,3 +121,23 @@ def test_la_deambulacion_cuenta_el_movimiento_hacia_la_camara():
     minuto = resumir_minuto(0.0, cuadros, 2.0)
     assert minuto.con_escala
     assert abs(minuto.metros - 3.0) < 0.05
+
+
+def test_calibra_sola_con_la_gente_que_camina():
+    import random
+
+    real = cam.Camara(inclinacion=28, giro=-3, fov=s.FOV_CCTV)
+    azar = random.Random(1)
+    esqueletos = []
+    for i in range(60):
+        # Una de cada cinco personas está agachada: el ajuste no la tiene que seguir.
+        tronco = 50.0 if i % 5 == 0 else azar.uniform(-4, 4)
+        e = s.proyectar_cctv(s.esqueleto_3d(tronco=tronco), real, distancia=azar.uniform(3, 9),
+                             lateral=azar.uniform(-4, 4), azimut=azar.uniform(-60, 60),
+                             ruido_px=1.0, semilla=i)
+        esqueletos.append(e)
+    inclinacion, giro, n = cam.orientacion_por_personas(cam.Camara(0, fov=s.FOV_CCTV),
+                                                        esqueletos, ANCHO, ALTO)
+    assert n == 60
+    assert abs(inclinacion - 28) < 1.5
+    assert abs(giro + 3) < 1.5

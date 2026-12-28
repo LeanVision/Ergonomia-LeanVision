@@ -301,6 +301,50 @@ def _promedio(e: Esqueleto, nombres) -> tuple[float, float] | None:
     return sum(p[0] for p in vistos) / len(vistos), sum(p[1] for p in vistos) / len(vistos)
 
 
+def _punto_de_fuga(lineas: list[tuple[Vector, float]]) -> Vector:
+    """Punto de fuga común a varias rectas, por mínimos cuadrados robustos.
+
+    Cada recta va en homogéneas (normalizada) con su peso. El punto de fuga v
+    minimiza la suma de (l·v)² con |v| = 1: es el autovector de menor
+    autovalor de la suma de l lᵀ. Después se repesa (Tukey) para que las
+    rectas que no son verticales de verdad (una persona agachada, una
+    detección mala) no tiren del resultado.
+    """
+    import numpy as np
+
+    L = np.array([l for l, _ in lineas], dtype=float)
+    w = np.array([peso for _, peso in lineas], dtype=float)
+    activos = w.copy()
+    v = None
+    for _ in range(10):
+        M = (L * activos[:, None]).T @ L
+        _, vectores = np.linalg.eigh(M)
+        v = vectores[:, 0]
+        residuos = np.abs(L @ v)
+        escala = 1.4826 * np.median(residuos) + 1e-9
+        u = residuos / (4.685 * escala)
+        activos = w * np.where(u < 1.0, (1.0 - u ** 2) ** 2, 0.0)
+        if activos.sum() <= 0:
+            activos = w
+            break
+    return tuple(float(x) for x in v)
+
+
+def _orientacion(fuga: Vector) -> tuple[float, float]:
+    abajo = _norma(fuga)
+    if abajo[1] < 0:
+        abajo = _escalar(abajo, -1.0)  # se busca la vertical que apunta hacia abajo
+    inclinacion = math.degrees(math.asin(max(-1.0, min(1.0, abajo[2]))))
+    giro = math.degrees(math.atan2(abajo[0], abajo[1]))
+    return inclinacion, giro
+
+
+def _linea(camara: "Camara", x1, y1, x2, y2, ancho: int, alto: int) -> tuple[Vector, float]:
+    a = (*camara._normalizado(x1, y1, ancho, alto), 1.0)
+    b = (*camara._normalizado(x2, y2, ancho, alto), 1.0)
+    return _norma(_cruz(a, b)), math.hypot(a[0] - b[0], a[1] - b[1])
+
+
 def orientacion_por_verticales(camara: Camara, segmentos, ancho: int, alto: int) -> tuple[float, float]:
     """Inclinación y giro de la cámara a partir de rectas verticales del lugar.
 
@@ -308,28 +352,56 @@ def orientacion_por_verticales(camara: Camara, segmentos, ancho: int, alto: int)
     dirección de ese punto, en coordenadas de cámara, es la vertical, y de ahí
     salen la inclinación y el giro. Se trabaja en coordenadas homogéneas, así
     que también anda cuando las rectas son casi paralelas (cámara horizontal).
-    Con más de dos rectas se usa el par más abierto, que es el mejor condicionado.
+    Con más de dos rectas se ajustan todas juntas, pesadas por su largo.
+    """
+    lineas = [_linea(camara, *seg, ancho, alto) for seg in segmentos]
+    if len(lineas) < 2:
+        raise ValueError("Hacen falta al menos dos rectas verticales.")
+    if all(abs(_punto(lineas[0][0], l)) > 1 - 1e-12 for l, _ in lineas[1:]):
+        raise ValueError("Las rectas verticales marcadas son la misma recta.")
+    return _orientacion(_punto_de_fuga(lineas))
+
+
+CONFIANZA_CALIBRACION = 0.5
+
+
+def eje_de_pie(e: Esqueleto, confianza: float = CONFIANZA_CALIBRACION):
+    """Recta de los tobillos a los hombros de una persona parada, o None.
+
+    Una persona de pie es una vertical del lugar que la cámara ya ve: con
+    muchas se calibra la inclinación sin marcar nada a mano (la idea de Lv,
+    Zhao y Nevatia, 2006, para cámaras de vigilancia).
+    """
+    def par(nombre):
+        a, b = e.puntos.get(nombre + "_izq"), e.puntos.get(nombre + "_der")
+        if a is None or b is None or min(a[2], b[2]) < confianza:
+            return None
+        return (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0
+    pies, hombros = par("tobillo"), par("hombro")
+    if pies is None or hombros is None or hombros[1] >= pies[1]:
+        return None
+    return (*pies, *hombros)
+
+
+def orientacion_por_personas(camara: Camara, esqueletos, ancho: int, alto: int,
+                             alto_minimo_px: float = 40.0) -> tuple[float, float, int]:
+    """Inclinación y giro a partir de las personas paradas o caminando.
+
+    Devuelve también cuántas rectas se usaron. Funciona mejor con gente
+    caminando por distintas partes del cuadro: si todas están en el mismo
+    lugar las rectas son casi la misma y el punto de fuga queda mal
+    condicionado. Las posturas agachadas se descartan solas por el ajuste
+    robusto mientras sean minoría.
     """
     lineas = []
-    for x1, y1, x2, y2 in segmentos:
-        a = (*camara._normalizado(x1, y1, ancho, alto), 1.0)
-        b = (*camara._normalizado(x2, y2, ancho, alto), 1.0)
-        lineas.append(_norma(_cruz(a, b)))
-    mejor, mayor = None, -1.0
-    for i in range(len(lineas)):
-        for j in range(i + 1, len(lineas)):
-            fuga = _cruz(lineas[i], lineas[j])
-            largo = math.sqrt(_punto(fuga, fuga))
-            if largo > mayor:
-                mejor, mayor = fuga, largo
-    if mejor is None or mayor < 1e-12:
-        raise ValueError("Las rectas verticales marcadas son la misma recta.")
-    abajo = _norma(mejor)
-    if abajo[1] < 0:
-        abajo = _escalar(abajo, -1.0)  # se busca la vertical que apunta hacia abajo
-    inclinacion = math.degrees(math.asin(max(-1.0, min(1.0, abajo[2]))))
-    giro = math.degrees(math.atan2(abajo[0], abajo[1]))
-    return inclinacion, giro
+    for e in esqueletos:
+        eje = eje_de_pie(e)
+        if eje is None or math.hypot(eje[2] - eje[0], eje[3] - eje[1]) < alto_minimo_px:
+            continue
+        lineas.append(_linea(camara, *eje, ancho, alto))
+    if len(lineas) < 10:
+        raise ValueError(f"Hay sólo {len(lineas)} personas de cuerpo entero: hacen falta al menos 10.")
+    return (*_orientacion(_punto_de_fuga(lineas)), len(lineas))
 
 
 def _segmentos(texto: str) -> tuple[tuple[float, float, float, float], ...]:
@@ -381,17 +453,61 @@ def describir(camara: Camara | None) -> str:
     return texto
 
 
+def _calibrar_con_video(camara: Camara, args) -> tuple[float, float, int]:
+    import cv2
+
+    from .pose import crear_modelo
+
+    modelo = crear_modelo(args.modelo, args.ruta_modelo, personas=8, entrada=args.entrada_pose)
+    video = cv2.VideoCapture(args.video)
+    fps = video.get(cv2.CAP_PROP_FPS) or 25.0
+    paso = max(1, round(fps / args.cuadros_por_segundo))
+    esqueletos, indice = [], 0
+    try:
+        while True:
+            ok, imagen = video.read()
+            if not ok:
+                break
+            if indice % paso == 0:
+                todos = (modelo.estimar_todos(imagen, int(indice * 1000 / fps))
+                         if hasattr(modelo, "estimar_todos") else [modelo.estimar(imagen, 0)])
+                esqueletos += [e for e in todos if e is not None]
+                alto, ancho = imagen.shape[:2]
+            indice += 1
+    finally:
+        video.release()
+        modelo.cerrar()
+    if not esqueletos:
+        raise SystemExit("No se detectó a nadie en el video.")
+    if args.ancho != ancho or args.alto != alto:
+        print(f"(el video es de {ancho}x{alto}; se usa eso)")
+    return orientacion_por_personas(camara, esqueletos, ancho, alto)
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--ancho", type=int, required=True, help="ancho de la imagen en píxeles")
-    p.add_argument("--alto", type=int, required=True, help="alto de la imagen en píxeles")
+    p.add_argument("--ancho", type=int, default=1920, help="ancho de la imagen en píxeles")
+    p.add_argument("--alto", type=int, default=1080, help="alto de la imagen en píxeles")
     p.add_argument("--fov", type=float, default=90.0, help="campo visual horizontal en grados")
     p.add_argument("--distorsion", type=float, nargs=2, default=(0.0, 0.0), metavar=("K1", "K2"))
-    p.add_argument("--verticales", type=_segmentos, required=True,
+    p.add_argument("--verticales", type=_segmentos, default=None,
                    help="'x1,y1,x2,y2;x3,y3,x4,y4' en píxeles")
+    p.add_argument("--video", default=None,
+                   help="en vez de marcar verticales, calibrar con las personas que caminan en el video")
+    p.add_argument("--cuadros-por-segundo", type=float, default=2.0)
+    p.add_argument("--modelo", choices=("yolo", "mediapipe"), default="yolo")
+    p.add_argument("--ruta-modelo", default=None)
+    p.add_argument("--entrada-pose", type=int, default=1280,
+                   help="lado al que YOLO achica el cuadro (las personas lejanas necesitan 1280)")
     args = p.parse_args(argv)
     camara = Camara(fov=args.fov, k1=args.distorsion[0], k2=args.distorsion[1])
-    inclinacion, giro = orientacion_por_verticales(camara, args.verticales, args.ancho, args.alto)
+    if args.video:
+        inclinacion, giro, n = _calibrar_con_video(camara, args)
+        print(f"Calibrado con {n} personas de cuerpo entero.")
+    elif args.verticales:
+        inclinacion, giro = orientacion_por_verticales(camara, args.verticales, args.ancho, args.alto)
+    else:
+        p.error("Hace falta --verticales o --video.")
     print(f"Inclinación: {inclinacion:.1f}° hacia abajo. Giro: {giro:.1f}°.")
     print(f"Para medir: --camara-fov {args.fov:g} --camara-inclinacion {inclinacion:.1f} "
           f"--camara-giro {giro:.1f}")
