@@ -5,8 +5,10 @@ evaluar posturas forzadas; REBA es uno de los más usados.
 
 Lo que una cámara de costado NO ve, y por eso no suma acá: giros e
 inclinaciones laterales de tronco y cuello, abducción y rotación del brazo,
-hombro elevado, brazo apoyado, desvío lateral de la muñeca. El peso de la
-carga, el agarre y el apoyo de las piernas los informa quien evalúa.
+hombro elevado, brazo apoyado, desvío lateral de la muñeca. Con la medición
+en 3D (ergonomia.pose3d) sí suman el giro y la inclinación lateral del
+tronco y la abducción del brazo. El peso de la carga, el agarre y el apoyo
+de las piernas los informa quien evalúa.
 """
 
 from __future__ import annotations
@@ -49,6 +51,15 @@ _TABLA_C = (
     (11, 11, 11, 11, 12, 12, 12, 12, 12, 12, 12, 12),
     (12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12),
 )
+
+# REBA suma 1 al tronco girado o inclinado de costado, pero no dice desde
+# cuántos grados. Sólo los mide ergonomia.pose3d, y con ruido: en una
+# sentadilla filmada de costado, con el tronco derecho de lado a lado, la
+# inclinación lateral medida dio 7° de mediana y el giro 9°, con un 10 % de
+# cuadros por encima de 27° en gente caminando lejos. Los umbrales quedan por
+# encima de ese ruido para no sumar riesgo inventado.
+INCLINACION_LATERAL_REBA = 15.0
+GIRO_TRONCO_REBA = 30.0
 
 AGARRES = {"bueno": 0, "regular": 1, "malo": 2, "inaceptable": 3}
 
@@ -142,9 +153,14 @@ def calcular_reba(a: Angulos, c: Condiciones, actividad: int = 0) -> ResultadoRe
     if a.tronco is None or a.brazo is None:
         return None
     tronco = puntaje_tronco(a.tronco)
+    if ((a.tronco_lateral is not None and abs(a.tronco_lateral) > INCLINACION_LATERAL_REBA)
+            or (a.tronco_giro is not None and a.tronco_giro > GIRO_TRONCO_REBA)):
+        tronco = min(5, tronco + 1)
     cuello = puntaje_cuello(a.cuello) if a.cuello is not None else 1
     piernas = puntaje_piernas(a.rodilla, c.apoyo_un_pie)
     brazo = puntaje_brazo(a.brazo)
+    if a.brazo_abducido:
+        brazo = min(6, brazo + 1)
     antebrazo = puntaje_antebrazo(a.antebrazo) if a.antebrazo is not None else 1
     muneca = puntaje_muneca(a.muneca) if a.muneca is not None else 1
 

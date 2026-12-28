@@ -322,9 +322,64 @@ gente caminando, que va casi derecha, el tronco medido dio en promedio 5,3°
 `--refinar-chicos`. No es una validación de posturas forzadas: en ese video
 nadie se agacha, y falta probarlo en un puesto real.
 
+## Todas las personas, en 3D (`ergonomia.personas`)
+
+Para una cámara de seguridad que ve a varias personas desde cualquier ángulo.
+En vez de elegir a un trabajador filmado de costado, sigue a cada persona del
+cuadro con su número y mide su postura en 3D, así que vale de frente, de
+espaldas o de costado:
+
+```bash
+pip install mediapipe   # además de lo de requirements.txt
+python -m ergonomia.personas video.mp4 --camara-inclinacion 25 --camara-fov 100 \
+    --video-esqueleto --puesto "Depósito, pasillo 3"
+```
+
+- **Quién:** YOLO-pose encuentra a todas las personas (con `--entrada-pose 1280`
+  por defecto, para ver también a las lejanas) y un seguidor les mantiene el
+  número entre cuadros. `--zona` deja sólo a las que pisan dentro de un área.
+- **Cómo se mide:** sobre el recorte de cada persona, MediaPipe Pose (`--pose-3d
+  full`, o `heavy`, más preciso y tres veces más lento) estima el esqueleto en
+  3D. La vertical sale de la cámara declarada (`--camara-*`), así que una
+  persona derecha vista desde arriba da tronco 0°. Los ángulos se miden en los
+  planos del cuerpo: flexión del tronco, inclinación lateral, giro de hombros
+  contra cadera, brazo (con abducción), codo, rodilla y cuello. Una mediana
+  móvil de 5 cuadros por persona borra los saltos de un cuadro.
+- **Qué suma al REBA que en 2D no se veía:** tronco inclinado de costado más
+  de 15° o girado más de 30°, y brazo separado del cuerpo más de 30°.
+- **Qué no se mide:** personas de menos de 60 px de alto (se siguen y se dibujan
+  en gris), la muñeca en personas de menos de 200 px (queda neutra), hombro
+  elevado y brazo apoyado.
+- **Salida:** `informe.pdf`/`.md` con una tabla de todas las personas (tiempo a
+  la vista, tiempo medido, REBA máximo y percentil 90, % del tiempo en riesgo
+  medio o más, % con el tronco a más de 20°) y el detalle de las 8 de mayor
+  riesgo con al menos 10 s medidos; `informe.json`; `personas.csv` con los
+  ángulos de cada persona en cada cuadro. Los videos dibujan el cuerpo
+  completo: el tronco como un cuadrilátero relleno entre hombros y caderas,
+  los dos brazos, las dos piernas y la cabeza, del color del nivel REBA.
+
+**Cuánto se equivoca el 3D.** La profundidad no se mide: el modelo la infiere
+por la forma del cuerpo. Contra la medición 2D de una sentadilla filmada de
+costado (tronco de -9° a 52°):
+
+| Modelo | Tronco, error medio absoluto | Tronco, percentil 90 | Rodilla, error medio absoluto |
+|---|---|---|---|
+| full | 3,2° | 7,0° | 10,2° |
+| heavy | 3,0° | 6,1° | 6,3° |
+
+La inclinación lateral y el giro, que en esa sentadilla son 0°, dieron 7-9° de
+mediana: por eso sus umbrales REBA quedan en 15° y 30°.
+
+**Prueba con video real.** En `vtest.avi` (cámara de vigilancia, gente
+caminando de todos lados, 80 s) el análisis de una sola persona de costado
+llegaba a medir 4 cuadros de 795. Con este módulo, a 5 cuadros por segundo:
+5,5 personas por cuadro en promedio, 5 medidas, 33 personas seguidas y 17 con
+más de 10 s medidos. Tardó unos 2 minutos en una CPU común. Sigue faltando
+probarlo en un puesto real con posturas forzadas.
+
 ## Limitaciones
 
-- Ángulos en 2D (con una cámara de seguridad, corregidos por su inclinación y lente, pero siguen saliendo de una sola vista): no se miden giros ni inclinaciones laterales, abducción del brazo, hombro elevado ni desvío lateral de la muñeca. Esas partes del REBA no suman.
+- Con `ergonomia.analizar`, ángulos en 2D (con una cámara de seguridad, corregidos por su inclinación y lente, pero siguen saliendo de una sola vista): no se miden giros ni inclinaciones laterales, abducción del brazo, hombro elevado ni desvío lateral de la muñeca. Esas partes del REBA no suman. `ergonomia.personas` mide en 3D giros, inclinaciones laterales y abducción.
 - El peso de la carga, el agarre y la fuerza percibida (escala de Borg) los informa quien evalúa.
 - REBA castiga también las rodillas muy flexionadas, así que un levantamiento correcto en cuclillas puede salir con puntaje alto. Para juzgar la técnica de levantamiento está la sección 2.A.
 - Los metros de la 2.D salen del corrido horizontal de la cadera: el movimiento en profundidad no se ve en 2D, así que son un **piso** del recorrido real (salvo con una cámara de seguridad calibrada con `--camara-altura`, que da la posición sobre el piso y cuenta también el movimiento hacia la cámara). Como el Paso 2.1 se dispara con POCA deambulación, el error empuja a marcar riesgo donde puede no haberlo.

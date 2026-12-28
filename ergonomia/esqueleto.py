@@ -78,6 +78,14 @@ class Angulos:
     # Grados que la cámara mira hacia abajo a la persona (None = sin cámara declarada).
     depresion: float | None = None
     sentado: bool | None = None
+    # Sólo en la medición 3D (ergonomia.pose3d), que ve a la persona desde
+    # cualquier lado: inclinación lateral y giro del tronco, brazo separado
+    # del cuerpo y de qué lado está el brazo informado (el peor de los dos).
+    tronco_lateral: float | None = None
+    tronco_giro: float | None = None
+    brazo_abducido: bool | None = None
+    lado: str | None = None
+    metodo: str | None = None  # "3d" o None (2D de costado)
 
 
 def _resta(a, b):

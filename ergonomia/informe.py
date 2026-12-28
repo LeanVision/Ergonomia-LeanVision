@@ -16,7 +16,7 @@ import numpy as np
 from .camara import DEPRESION_APTA_FLEXION
 from .esqueleto import Angulos
 from .levantamiento import detectar_alcances
-from .reba import NIVELES, Condiciones, calcular_reba
+from .reba import GIRO_TRONCO_REBA, INCLINACION_LATERAL_REBA, NIVELES, Condiciones, calcular_reba
 from .repeticiones import Repeticiones, analizar_repeticiones
 
 # Hombros más separados que esto (en largos de tronco) = la persona no está
@@ -157,8 +157,11 @@ def armar_informe(cuadros: list[Cuadro], fps: float, condiciones: Condiciones,
         return round(_porcentaje([cond(v) for v in valores]), 1) if valores else None
 
     de_pie = [a.sentado is False for a in medidos if a.sentado is not None]
+    en_3d = bool(medidos) and all(a.metodo == "3d" for a in medidos)
     informe = {
         "datos": datos or {},
+        # "3d": medido desde cualquier lado (ergonomia.pose3d); "2d": de costado.
+        "metodo": "3d" if en_3d else "2d",
         "duracion_s": round(duracion, 1),
         "cuadros_analizados": len(cuadros),
         "cuadros_con_postura": len(medidos),
@@ -199,6 +202,10 @@ def armar_informe(cuadros: list[Cuadro], fps: float, condiciones: Condiciones,
             "muneca_desvio_mas_15": pct("muneca", lambda v: v > 15),
             "rodilla_flexion_mas_60": pct("rodilla", lambda v: v > 60),
             "manos_sobre_hombros": pct("altura_muneca", lambda v: v > 1.0),
+            # Sólo en 3D (en 2D quedan None y el informe no las muestra).
+            "tronco_inclinado_de_costado": pct("tronco_lateral", lambda v: abs(v) > INCLINACION_LATERAL_REBA),
+            "tronco_girado": pct("tronco_giro", lambda v: v > GIRO_TRONCO_REBA),
+            "brazo_separado_del_cuerpo": pct("brazo_abducido", bool),
         },
         "postura_estatica_mas_larga_s": round(estatica_s, 1),
         "repeticiones": [asdict(r) for r in repeticiones],
@@ -223,6 +230,7 @@ def informe_markdown(inf: dict) -> str:
     r, p, b = inf["reba"], inf["posturas_porcentaje_tiempo"], inf["bipedestacion"]
     rep = max(inf["repeticiones"], key=lambda x: x["ciclos"])
     datos = inf["datos"]
+    en_3d = inf.get("metodo") == "3d"
     lineas = [
         "# Informe ergonómico (borrador)",
         "",
@@ -237,7 +245,8 @@ def informe_markdown(inf: dict) -> str:
         lineas.append(f"- **{clave}:** {valor}")
     lineas += [
         f"- **Duración analizada:** {_f(inf['duracion_s'], ' s')}",
-        f"- **Cuadros con la postura medida (de costado):** {inf['cuadros_con_postura']} de {inf['cuadros_analizados']}",
+        f"- **Cuadros con la postura medida ({'en 3D, desde cualquier lado' if en_3d else 'de costado'}):** "
+        f"{inf['cuadros_con_postura']} de {inf['cuadros_analizados']}",
         f"- **Carga informada:** {_f(inf['condiciones']['carga_kg'], ' kg')}, agarre {inf['condiciones']['agarre']}",
         "",
         "## Calidad de la toma",
@@ -248,7 +257,7 @@ def informe_markdown(inf: dict) -> str:
     avisos = []
     if perfil is None:
         avisos.append("no se detectó a ninguna persona")
-    elif perfil < PERFIL_MINIMO:
+    elif perfil < PERFIL_MINIMO and not en_3d:
         avisos.append(f"la persona está de costado sólo en el {perfil:.0f} % de los cuadros con persona")
     if calidad["cambios_de_persona_o_toma"]:
         avisos.append(f"la persona seguida o la toma cambió {calidad['cambios_de_persona_o_toma']} veces")
@@ -257,7 +266,7 @@ def informe_markdown(inf: dict) -> str:
                       f"menos de los {SEGUNDOS_MEDIDOS_MINIMOS:.0f} s mínimos: lo que sigue "
                       "no describe la tarea")
     depresion = calidad.get("depresion_camara")
-    if depresion is not None and depresion > DEPRESION_APTA_FLEXION:
+    if depresion is not None and depresion > DEPRESION_APTA_FLEXION and not en_3d:
         avisos.append(f"la cámara mira a la persona {depresion:.0f}° hacia abajo: así la flexión de "
                       f"tronco sólo se mide bien con la persona perfectamente de costado, y casi "
                       f"ningún cuadro lo está. Sirve para la 2.D y para contar ciclos; para la 2.F "
@@ -271,14 +280,16 @@ def informe_markdown(inf: dict) -> str:
     if avisos:
         lineas += [
             "**ATENCIÓN: resultados poco confiables.** " + "; ".join(avisos).capitalize() + ". "
-            "Para evaluar hace falta una toma fija, de costado, con una sola persona y el cuerpo entero.",
+            + ("Para evaluar hace falta una toma fija, con la persona a la vista de cuerpo entero el tiempo suficiente."
+               if en_3d else
+               "Para evaluar hace falta una toma fija, de costado, con una sola persona y el cuerpo entero."),
             "",
         ]
     lineas += [
         f"- **Postura efectivamente medida:** {calidad['segundos_medidos']:.1f} s "
         f"de los {inf['duracion_s']:.1f} s analizados",
-        f"- **De costado a la cámara:** {_f(perfil, ' %')} de los cuadros con persona "
-        "(sólo esos se usan para los ángulos)",
+        *([] if en_3d else [f"- **De costado a la cámara:** {_f(perfil, ' %')} de los cuadros con persona "
+                            "(sólo esos se usan para los ángulos)"]),
         f"- **Cuadros sin persona detectada:** {calidad['cuadros_sin_persona']}",
         f"- **Cuadros descartados por cuerpo cortado, persona muy lejos o postura imposible:** {calidad['cuadros_cuerpo_cortado']}",
         f"- **Cambios bruscos de persona o de toma:** {calidad['cambios_de_persona_o_toma']}",
@@ -335,6 +346,10 @@ def informe_markdown(inf: dict) -> str:
         f"| Manos por encima de los hombros | {_f(p['manos_sobre_hombros'], ' %')} |",
         f"| Muñeca desviada más de 15° | {_f(p['muneca_desvio_mas_15'], ' %')} |",
         f"| Rodillas flexionadas más de 60° | {_f(p['rodilla_flexion_mas_60'], ' %')} |",
+        *([f"| Tronco inclinado de costado más de {INCLINACION_LATERAL_REBA:.0f}° | "
+           f"{_f(p.get('tronco_inclinado_de_costado'), ' %')} |",
+           f"| Tronco girado más de {GIRO_TRONCO_REBA:.0f}° | {_f(p.get('tronco_girado'), ' %')} |",
+           f"| Brazo separado del cuerpo | {_f(p.get('brazo_separado_del_cuerpo'), ' %')} |"] if en_3d else []),
         "",
         f"Postura estática más larga: {_f(inf['postura_estatica_mas_larga_s'], ' s')}.",
         "",
@@ -360,8 +375,12 @@ def informe_markdown(inf: dict) -> str:
         "",
         "## Limitaciones",
         "",
-        "- Cámara de costado y una sola persona en el puesto. De frente los ángulos de tronco, cuello y brazo salen subestimados.",
-        "- En 2D no se miden giros ni inclinaciones laterales, abducción del brazo, hombro elevado ni desvío lateral de muñeca: no suman al REBA.",
+        *(["- Medición en 3D: el modelo infiere la profundidad por la forma del cuerpo, no la mide. Contra una "
+           "toma de costado, el tronco dio unos 3° de diferencia promedio; con personas chicas o tapadas el error crece.",
+           "- No se miden hombro elevado, brazo apoyado ni desvío lateral de muñeca: no suman al REBA."]
+          if en_3d else
+          ["- Cámara de costado y una sola persona en el puesto. De frente los ángulos de tronco, cuello y brazo salen subestimados.",
+           "- En 2D no se miden giros ni inclinaciones laterales, abducción del brazo, hombro elevado ni desvío lateral de muñeca: no suman al REBA."]),
         "- Peso de la carga, agarre y fuerza los informa el evaluador.",
         "- REBA castiga también las rodillas muy flexionadas: un levantamiento correcto en cuclillas puede salir alto. Para la técnica, ver la sección 2.A.",
         "- El video analizado es una muestra: el evaluador decide si representa la jornada.",
