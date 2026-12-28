@@ -9,7 +9,7 @@ oficiales: aporta las mediciones para que el profesional las complete y firme.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 import numpy as np
 
@@ -57,6 +57,7 @@ class Cuadro:
     cuerpo_entero: bool = True  # False = persona cortada, muy lejos o detección dudosa
     piso: tuple[float, float] | None = None  # metros sobre el piso (cámara calibrada con altura)
     vista_cenital: bool = False  # persona vista casi desde arriba: la flexión no se mide
+    caminando: bool = False  # se traslada: el balanceo de los brazos no es un movimiento de trabajo
 
 
 def de_perfil(a: Angulos) -> bool:
@@ -136,13 +137,14 @@ def armar_informe(cuadros: list[Cuadro], fps: float, condiciones: Condiciones,
     # flexión de tronco, cuello y brazo sale mal medida (en un video de
     # espaldas, un trabajador agachado daba tronco -15°).
     cuadros_totales = cuadros
-    cuadros = [c if c.angulos is None or de_perfil(c.angulos) else Cuadro(c.tiempo_s, None, c.centro, c.cuerpo_entero, c.piso)
+    cuadros = [c if c.angulos is None or de_perfil(c.angulos) else replace(c, angulos=None)
                for c in cuadros]
     medidos = [c.angulos for c in cuadros if c.angulos is not None and c.angulos.tronco is not None]
     duracion = len(cuadros) / fps if fps > 0 else 0.0
 
     repeticiones = [
-        analizar_repeticiones(segmento, [c.angulos and getattr(c.angulos, campo) for c in cuadros], fps)
+        analizar_repeticiones(segmento, [None if c.caminando else c.angulos and getattr(c.angulos, campo)
+                                         for c in cuadros], fps)
         for segmento, campo in (("codo", "antebrazo"), ("hombro", "brazo"))
     ]
     principal: Repeticiones = max(repeticiones, key=lambda r: r.ciclos)
