@@ -58,6 +58,15 @@ VENTANA_SUAVIZADO = 5
 # Seguimiento: dos cajas son la misma persona si se superponen al menos esto
 # (intersección sobre unión), o si el centro se movió menos de media altura.
 IOU_MINIMO = 0.25
+# Detecciones repetidas: al agacharse, YOLO a veces da dos cajas para la misma
+# persona (una sin las piernas). Son la misma si sus puntos visibles en común
+# quedan, en la mediana, a menos de esta fracción del alto de la persona. En
+# el video de levantamiento de cajas las repetidas daban 3-6 %; dos personas
+# distintas, aun pegadas, tienen la cabeza, los hombros y la cadera en otro
+# lugar.
+REPETIDA_DISTANCIA = 0.10
+REPETIDA_PUNTOS_MINIMOS = 4
+REPETIDA_CONFIANZA = 0.5
 # Una persona que no aparece por más de esto se da por ida.
 SEGUNDOS_PERDIDA = 2.0
 # Cuántas personas se detallan en el informe (las de mayor riesgo).
@@ -85,6 +94,39 @@ def _iou(a, b) -> float:
     inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
     union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
     return inter / union if union > 0 else 0.0
+
+
+def _misma_persona(a: Esqueleto, b: Esqueleto) -> bool:
+    alto = max(a.caja[3] - a.caja[1], b.caja[3] - b.caja[1], 1.0)
+    distancias = [np.hypot(pa[0] - pb[0], pa[1] - pb[1])
+                  for nombre, pa in a.puntos.items()
+                  if (pb := b.puntos.get(nombre)) is not None
+                  and pa[2] >= REPETIDA_CONFIANZA and pb[2] >= REPETIDA_CONFIANZA]
+    if len(distancias) < REPETIDA_PUNTOS_MINIMOS:
+        return False
+    return float(np.median(distancias)) < REPETIDA_DISTANCIA * alto
+
+
+def quitar_repetidas(esqueletos: list[Esqueleto]) -> list[Esqueleto]:
+    """Deja una sola detección por persona.
+
+    De cada grupo repetido queda la que tiene más puntos visibles, con la caja
+    que abarca a todas: así el recorte 3D incluye las piernas aunque la mejor
+    detección las haya dejado afuera.
+    """
+    def visibles(e: Esqueleto) -> int:
+        return sum(1 for p in e.puntos.values() if p[2] >= REPETIDA_CONFIANZA)
+
+    quedan: list[Esqueleto] = []
+    for e in sorted(esqueletos, key=visibles, reverse=True):
+        for i, otra in enumerate(quedan):
+            if _misma_persona(e, otra):
+                quedan[i] = replace(otra, caja=(min(otra.caja[0], e.caja[0]), min(otra.caja[1], e.caja[1]),
+                                                max(otra.caja[2], e.caja[2]), max(otra.caja[3], e.caja[3])))
+                break
+        else:
+            quedan.append(e)
+    return quedan
 
 
 class Rastreador:
@@ -199,7 +241,8 @@ def analizar_personas(ruta: str, detector, pose3d, camara=None, cuadros_por_segu
             camara = camara.calibrada(ancho, alto)
         k = len(tiempos)
         tiempos.append(indice_video / fps_video)
-        esqueletos = [e for e in detector.estimar_todos(imagen, int(tiempos[-1] * 1000)) if e.caja is not None]
+        esqueletos = quitar_repetidas([e for e in detector.estimar_todos(imagen, int(tiempos[-1] * 1000))
+                                       if e.caja is not None])
         if zona is not None:
             esqueletos = [e for e in esqueletos
                           if (p := pies(e)) is not None and zona.contiene(p[0] / ancho, p[1] / alto)]

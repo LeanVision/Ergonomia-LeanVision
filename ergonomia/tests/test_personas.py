@@ -98,3 +98,32 @@ def test_mide_a_todas_y_deja_los_videos(tmp_path):
     salida = tmp_path / "s.mp4"
     personas.guardar_videos(str(ruta), grupo, tiempos, fps, Condiciones(), str(salida), None)
     assert salida.exists() and salida.stat().st_size > 0
+
+
+def _esqueleto(dx: float, dy: float, caja) -> "Esqueleto":
+    from ergonomia.esqueleto import Esqueleto
+
+    base = {"nariz": (100, 50), "hombro_izq": (90, 100), "hombro_der": (110, 100),
+            "cadera_izq": (92, 200), "cadera_der": (108, 200), "rodilla_izq": (92, 280),
+            "rodilla_der": (108, 280)}
+    return Esqueleto({k: (x + dx, y + dy, 0.9) for k, (x, y) in base.items()}, caja=caja)
+
+
+def test_quitar_repetidas_une_dos_cajas_de_la_misma_persona():
+    from ergonomia.personas import quitar_repetidas
+
+    entera = _esqueleto(0, 0, (60, 30, 140, 360))
+    sin_piernas = _esqueleto(5, 4, (55, 20, 145, 250))
+    sin_piernas.puntos.pop("rodilla_izq")
+    quedan = quitar_repetidas([sin_piernas, entera])
+    assert len(quedan) == 1
+    assert quedan[0].caja == (55, 20, 145, 360)
+    assert "rodilla_izq" in quedan[0].puntos
+
+
+def test_quitar_repetidas_deja_a_dos_personas_pegadas():
+    from ergonomia.personas import quitar_repetidas
+
+    una = _esqueleto(0, 0, (60, 30, 140, 360))
+    otra = _esqueleto(60, 0, (120, 30, 200, 360))
+    assert len(quitar_repetidas([una, otra])) == 2
