@@ -1,7 +1,7 @@
 """Informe en PDF, a partir del mismo Markdown que informe.md.
 
 Usa fpdf2 (pip install fpdf2). Sólo entiende lo que genera informe_markdown:
-títulos (#, ##), viñetas (-), tablas (|), negritas (**) y párrafos. Con las
+títulos (# a ####), viñetas (-), tablas (|), negritas (**) y párrafos. Con las
 fuentes que trae el PDF (Helvetica) sólo hay caracteres latinos: los que no
 entran se reemplazan.
 """
@@ -60,6 +60,15 @@ def guardar_pdf(markdown: str, ruta: Path) -> bool:
             pdf.ln(2)
             pdf.set_font("Helvetica", "B", 12)
             pdf.multi_cell(0, 7, linea[3:], new_x="LMARGIN", new_y="NEXT")
+            pdf.set_font("Helvetica", size=10)
+        elif linea.startswith("### "):
+            pdf.ln(1)
+            pdf.set_font("Helvetica", "B", 11)
+            pdf.multi_cell(0, 6, linea[4:], new_x="LMARGIN", new_y="NEXT")
+            pdf.set_font("Helvetica", size=10)
+        elif linea.startswith("#### "):
+            pdf.set_font("Helvetica", "B", 10)
+            pdf.multi_cell(0, 5, linea[5:], new_x="LMARGIN", new_y="NEXT")
             pdf.set_font("Helvetica", size=10)
         elif linea.startswith("- "):
             pdf.multi_cell(0, 5, "  - " + linea[2:], markdown=True, new_x="LMARGIN", new_y="NEXT")

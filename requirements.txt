@@ -3,7 +3,7 @@ numpy
 opencv-python
 # Modelo de pose: alcanza con uno de los dos.
 ultralytics   # --modelo yolo (por defecto); baja yolo11n-pose.pt la primera vez
-# mediapipe   # --modelo mediapipe; necesita el archivo .task (ver README)
+# mediapipe   # --modelo mediapipe, y ergonomia.personas (3D); baja su .task la primera vez
 fpdf2         # informe en PDF
 # Para correr las pruebas.
 pytest
