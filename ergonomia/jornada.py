@@ -32,6 +32,8 @@ from pathlib import Path
 
 import cv2
 
+from . import camara as camara_fija
+from . import seleccion
 from .bipedestacion import CORTE_MINIMO_S, Minuto, planilla_2d, resumen_markdown, resumir_minuto
 from .esqueleto import medir_cuadro
 from .informe import Cuadro
@@ -189,7 +191,7 @@ def _cuadros_de_archivo(captura, cuadros_por_segundo: float, horas: float | None
 def medir_jornada(muestras, modelo, cuadros_por_segundo: float = CUADROS_POR_SEGUNDO,
                   ancho_escena_m: float = 0.0, lado: str | None = None,
                   al_cerrar_minuto=None, modelo_control=None,
-                  control_cada: int = CONTROL_CADA) -> list[Minuto]:
+                  control_cada: int = CONTROL_CADA, camara=None) -> list[Minuto]:
     """Consume (epoch, imagen) y devuelve un Minuto por cada minuto de reloj.
 
     `al_cerrar_minuto` se llama con cada minuto en cuanto se cierra, para
@@ -222,16 +224,19 @@ def medir_jornada(muestras, modelo, cuadros_por_segundo: float = CUADROS_POR_SEG
 
     for indice, (ts, imagen) in enumerate(muestras):
         alto, ancho = imagen.shape[:2]
-        medida = medir_cuadro(modelo.estimar(imagen, int(ts * 1000)), alto, ancho, lado)
+        if camara is not None and camara.verticales:
+            camara = camara.calibrada(ancho, alto)
+        medida = medir_cuadro(modelo.estimar(imagen, int(ts * 1000)), alto, ancho, lado, camara)
         lado = medida.lado
         bloque = int(ts // 60)
         if bloque != bloque_actual:
             cerrar()
             bloque_actual, inicio_bloque = bloque, ts
-        cuadros.append(Cuadro(ts, medida.angulos, medida.centro, medida.cuerpo_entero))
+        cuadros.append(Cuadro(ts, medida.angulos, medida.centro, medida.cuerpo_entero,
+                              medida.piso, medida.vista_cenital))
 
         if modelo_control is not None and control_cada > 0 and indice % control_cada == 0:
-            control = medir_cuadro(modelo_control.estimar(imagen, int(ts * 1000)), alto, ancho, lado)
+            control = medir_cuadro(modelo_control.estimar(imagen, int(ts * 1000)), alto, ancho, lado, camara)
             # Sólo cuentan los cuadros donde los DOS midieron el tronco: si uno
             # no vio a la persona, la diferencia no significa nada.
             if (medida.angulos is not None and control.angulos is not None
@@ -310,14 +315,20 @@ def main(argv: list[str] | None = None) -> None:
                         "(lo informa el Servicio de Medicina del Trabajo)")
     p.add_argument("--corte-minimo", type=float, default=CORTE_MINIMO_S,
                    help="pausa en segundos que no corta una corrida de bipedestación")
+    camara_fija.agregar_opciones(p)
+    seleccion.agregar_opciones(p)
     args = p.parse_args(argv)
 
     fecha = args.fecha or datetime.now().strftime("%Y-%m-%d")
     ruta = ruta_del_dia(Path(args.salida), args.puesto, fecha)
 
     if not args.informe:
-        modelo = crear_modelo(args.modelo, args.ruta_modelo)
-        control = crear_modelo(args.modelo_control, args.ruta_control) if args.modelo_control else None
+        varias = args.zona is not None or args.refinar_chicos > 0
+        modelo = seleccion.Seguidor(crear_modelo(args.modelo, args.ruta_modelo, 4 if varias else 1),
+                                    args.zona, args.refinar_chicos)
+        control = (seleccion.Seguidor(crear_modelo(args.modelo_control, args.ruta_control, 4 if varias else 1),
+                                      args.zona) if args.modelo_control else None)
+        camara = camara_fija.desde_argumentos(args)
         lado = None if args.lado == "auto" else args.lado
         print(f"Midiendo {args.puesto} en {ruta}. Ctrl-C para cortar.")
         if control is not None:
@@ -327,7 +338,7 @@ def main(argv: list[str] | None = None) -> None:
                 cuadros_de(args.fuente, args.cuadros_por_segundo, args.horas), modelo,
                 args.cuadros_por_segundo, args.ancho_escena, lado,
                 al_cerrar_minuto=lambda m: guardar_minuto(ruta, m),
-                modelo_control=control, control_cada=args.control_cada,
+                modelo_control=control, control_cada=args.control_cada, camara=camara,
             )
         except KeyboardInterrupt:
             print("Medición cortada.")

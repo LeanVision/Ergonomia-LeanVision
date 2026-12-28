@@ -17,7 +17,8 @@ tarea en la jornada) y firme.
 ## Cómo filmar
 
 - **Cámara de costado al trabajador**, a la altura de la cintura o el pecho, con todo el cuerpo en cuadro. De frente los ángulos salen más chicos de lo que son. La tolerancia está medida (ver *Cuánto error mete la toma*): **hasta 15° de desvío de la perpendicular** el error de tronco se queda por debajo de 2°; a 30° ya son 5°.
-- Una sola persona en el puesto (si hay varias se toma la más grande en la imagen).
+- Una sola persona en el puesto (si hay varias se toma la más grande en la imagen, o la que tiene los pies en la zona del puesto con `--zona`).
+- Con una **cámara de seguridad** ya instalada, ver *Cámaras de seguridad*.
 - Varios ciclos completos de la tarea. Con un celular alcanza.
 
 ## Uso
@@ -219,12 +220,91 @@ ruido de pose, el error promedio de tronco es de 5,3° con el tronco ocupando
 6 % del alto de la imagen (unos 65 px en 1080), que cae justo donde el error
 promedio baja de 2°.
 
+## Cámaras de seguridad
+
+Una cámara de seguridad no es un celular de costado: está alta, mira hacia
+abajo, tiene lente gran angular (a veces ojo de pez), ve a varias personas y a
+cada una con pocos píxeles. Sin corregir eso, el tronco medido sale muy mal:
+con la cámara a 30° hacia abajo y la persona 2 m corrida hacia el costado del
+cuadro, un tronco flexionado 20° se mide con 17° de error.
+
+`--camara-inclinacion` le dice al análisis cuánto mira hacia abajo la cámara.
+Con eso cada punto del esqueleto se lleva, a lo largo de su rayo, al plano
+sagital de la persona (el plano vertical que mira la cámara), y los ángulos se
+miden ahí. No hace falta saber a qué distancia está la persona.
+
+```bash
+# La cámara mira 35° hacia abajo, lente de 2,8 mm (unos 100° de campo):
+python -m ergonomia.analizar puesto.mp4 --camara-inclinacion 35 --camara-fov 100
+
+# Si no se sabe la inclinación, dos rectas verticales del lugar (una columna,
+# el marco de una puerta) en píxeles la calculan solas, con el giro:
+python -m ergonomia.analizar puesto.mp4 --camara-fov 100 \
+    --verticales "412,80,430,700;1510,60,1488,690"
+python -m ergonomia.camara --ancho 1920 --alto 1080 --fov 100 \
+    --verticales "412,80,430,700;1510,60,1488,690"   # sólo calcular
+
+# Lente ojo de pez, altura de la cámara (da metros reales en la 2.D), y sólo
+# el trabajador que pisa dentro del puesto, remedido si sale chico:
+python -m ergonomia.jornada --fuente rtsp://camara/stream --puesto "Embalaje linea 2" \
+    --camara-inclinacion 35 \
+    --distorsion -0.25 0 --camara-altura 3.2 --zona 0.30,0.40,0.70,1.0 \
+    --refinar-chicos 300
+```
+
+`--zona x1,y1,x2,y2` (fracción de la imagen) cuenta sólo a quien tiene los pies
+dentro del puesto, y entre cuadros sigue a la misma persona aunque pase al lado
+alguien más grande. `--refinar-chicos PX` vuelve a medir con YOLO, sobre un
+recorte agrandado, a la persona que mide menos de PX de alto: con menos de
+100 px los modelos de pose son muy inciertos (Cormier y otros, WACV 2022).
+
+Con 1920×1080, 100° de campo, persona a 4 m y 1,5 px de ruido de pose, error
+promedio del tronco (flexionado 20°), sin corregir → corregido:
+
+| Cámara hacia abajo | Persona al centro | Persona 2 m al costado |
+|---|---|---|
+| 0° | 1,2° → 1,2° | 2,3° → 1,1° |
+| 20° | | 11,8° → 1,1° |
+| 30° | 2,0° → 1,3° | 16,7° → 1,2° |
+| 40° | 3,9° → 1,6° | 21,7° → 1,4° |
+| 50° | 7,1° → 1,9° | 27,3° → 1,7° |
+| 60° | 12,3° → 2,1° | 34,2° → 2,3° |
+
+Declarar la inclinación 5° de más deja 2-5° de error, así que conviene medirla
+(con `--verticales`) y no estimarla a ojo. Con un ojo de pez fuerte
+(`--distorsion -0.25 0`), a 30° y 2 m al costado, el error baja de 13,1° a 1,4°.
+
+**El límite que no se corrige es el giro de la persona.** Con la cámara
+mirando hacia abajo, que el trabajador esté unos grados girado respecto del
+perfil ya mueve mucho el tronco medido, y la corrección no lo arregla porque
+desde una sola imagen no se sabe hacia qué lado giró. Con el tronco a 60°, el
+error corregido pasa los 2° a partir de este giro:
+
+| Cámara hacia abajo | 0° | 10° | 20° | 30° | 40° | 50° |
+|---|---|---|---|---|---|---|
+| Giro tolerado | 23° | 12° | 7,5° | 5° | 3,5° | 2,5° |
+
+Por eso, con la cámara declarada, el control de perfil se vuelve más estricto
+cuanto más mira hacia abajo (separación de hombros máxima 0,25 a 0°, 0,13 a
+20°, 0,10 a 30°, 0,07 a 50°), y descarta esos cuadros en vez de informarlos
+mal. Consecuencia práctica:
+
+- **Hasta unos 30° hacia abajo** la cámara sirve para todo, siempre que vea al
+  puesto de costado.
+- **Más de 30°** sirve para la 2.D (de pie, deambulación, pausas) y para contar
+  ciclos y repeticiones, pero quedarán muy pocos cuadros válidos para la 2.F o
+  la 2.A. El informe lo avisa.
+- **Más de 60°** (casi encima de la persona) la flexión no se puede medir. Esos
+  cuadros se cuentan aparte y el informe lo dice.
+
+Para reproducir las tablas: `python -m ergonomia.sensibilidad`.
+
 ## Limitaciones
 
-- Ángulos en 2D: no se miden giros ni inclinaciones laterales, abducción del brazo, hombro elevado ni desvío lateral de la muñeca. Esas partes del REBA no suman.
+- Ángulos en 2D (con una cámara de seguridad, corregidos por su inclinación y lente, pero siguen saliendo de una sola vista): no se miden giros ni inclinaciones laterales, abducción del brazo, hombro elevado ni desvío lateral de la muñeca. Esas partes del REBA no suman.
 - El peso de la carga, el agarre y la fuerza percibida (escala de Borg) los informa quien evalúa.
 - REBA castiga también las rodillas muy flexionadas, así que un levantamiento correcto en cuclillas puede salir con puntaje alto. Para juzgar la técnica de levantamiento está la sección 2.A.
-- Los metros de la 2.D salen del corrido horizontal de la cadera: el movimiento en profundidad no se ve en 2D, así que son un **piso** del recorrido real. Como el Paso 2.1 se dispara con POCA deambulación, el error empuja a marcar riesgo donde puede no haberlo.
+- Los metros de la 2.D salen del corrido horizontal de la cadera: el movimiento en profundidad no se ve en 2D, así que son un **piso** del recorrido real (salvo con una cámara de seguridad calibrada con `--camara-altura`, que da la posición sobre el piso y cuenta también el movimiento hacia la cámara). Como el Paso 2.1 se dispara con POCA deambulación, el error empuja a marcar riesgo donde puede no haberlo.
 - Estar de pie o sentado sale de la orientación del muslo. De frente a la cámara el muslo se acorta en la imagen y la distinción se vuelve dudosa: otra razón para filmar de costado.
 - La carga térmica (Paso 2.3 de la 2.D) necesita termohigrómetro.
 - Factores que una cámara no mide (vibraciones, confort térmico) quedan fuera.
